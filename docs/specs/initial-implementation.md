@@ -4,7 +4,7 @@ Build a CPU demo that runs the full SADL objective on small synthetic batches an
 
 ## PyTorch loss
 
-Put the loss in `src/sadl/loss.py`. Keep it independent of Lightning. Use small named functions for shared statistics, excitation, transmission, and the scalar supply penalty. Use `torch.minimum` for the bottleneck, `torch.linalg.cholesky` and `torch.linalg.solve_triangular` for whitening, and `torch.linalg.slogdet` for the two log determinants. Use float32 with autocast disabled for capacity calculations and construct identity matrices on the input device. Treat a nonpositive determinant sign as an error.
+Put the loss in `src/sadl/loss/objective.py`. Keep it independent of Lightning. Use small named functions for shared statistics, excitation, transmission, and the scalar supply penalty. Use `torch.minimum` for the bottleneck, `torch.linalg.cholesky` and `torch.linalg.solve_triangular` for whitening, and `torch.linalg.slogdet` for the two log determinants. Use float32 with autocast disabled for capacity calculations and construct identity matrices on the input device. Treat a nonpositive determinant sign as an error.
 
 Use a typed function such as `compute_sadl_loss` that accepts these inputs.
 
@@ -16,7 +16,7 @@ Return a dataclass with `total_loss`, `demand_regularizer_loss`, `supply_penalty
 
 ## Synthetic Lightning experiment
 
-Use `src/sadl/training.py` for the toy model, deterministic data generation, and training step. Generate seeded Gaussian inputs and continuous targets from a fixed linear rule using the first two input features, `target = first input feature − second input feature`. Use this forward path.
+Use `src/sadl/training/synthetic_regression.py` for the toy model, deterministic data generation, and training step. Generate seeded Gaussian inputs and continuous targets from a fixed linear rule using the first two input features, `target = first input feature − second input feature`. Use this forward path.
 
 ```text
 inputs → linear encoder → linear projection + BatchNorm1d → linear regression head
@@ -35,7 +35,7 @@ Use the population covariance from the context notes. The reference is `1 / proj
 
 ## Config and entry point
 
-Use Pydantic models in `src/sadl/config.py`. Read `configs/base.yaml` with `yaml.safe_load`, recursively overlay one optional experiment file, and validate the result. Reject unknown fields and invalid values. Require at least two input features, positive representation widths and epoch count, and `num_samples >= batch_size >= 2`. Require positive learning rate, capacity scale, and epsilon, a ridge coefficient between zero and one, and nonnegative loss weights. Define the defaults in YAML.
+Use Pydantic models in `src/sadl/config/settings.py`. Read `configs/base.yaml` with `yaml.safe_load`, recursively overlay one optional experiment file, and validate the result. Reject unknown fields and invalid values. Require at least two input features, positive representation widths and epoch count, and `num_samples >= batch_size >= 2`. Require positive learning rate, capacity scale, and epsilon, a ridge coefficient between zero and one, and nonnegative loss weights. Define the defaults in YAML.
 
 | Config section | Initial additions |
 | --- | --- |
