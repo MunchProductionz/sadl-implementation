@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SADL training comparison</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: Inter, system-ui, sans-serif;
+    background: #101218;
+    color: #ebedf3;
+    --panel: #181b24;
+    --border: #2b3040;
+    --muted: #a4aec2;
+    --sadl: #bca5ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1120px; padding: clamp(20px, 5vw, 52px); margin: auto; }
+  h1 { margin: 0 0 6px; font-size: clamp(25px, 4vw, 36px); letter-spacing: -.035em; }
+  h2 { margin: 0; font-size: 16px; }
+  p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+  .toolbar { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 24px 0 14px; }
+  #methods { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    font: inherit; font-size: 13px; font-weight: 540; color: inherit;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; cursor: pointer;
+  }
+  button[aria-pressed="false"] { background: transparent; color: var(--muted); text-decoration: line-through; }
+  .swatch { display: inline-block; width: 12px; margin-right: 7px; vertical-align: .23em; border-top: 2px solid var(--series); }
+  label { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 13px; }
+  output, td { font-variant-numeric: tabular-nums; }
+  output { min-width: 7ch; }
+  input[type="range"] { margin: 0; width: clamp(96px, 17vw, 175px); accent-color: var(--sadl); }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  section, .readout { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 15px; }
+  .wide { grid-column: 1 / -1; }
+  canvas { display: block; width: 100%; height: 192px; margin-top: 8px; cursor: crosshair; }
+  .gate-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+  .gate-header p { align-self: center; }
+  .readout { margin-top: 12px; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; text-align: right; font-size: 13px; }
+  th { font-weight: 550; }
+  th:first-child { text-align: left; }
+  thead { color: var(--muted); }
+  th, td { padding: 6px; white-space: nowrap; }
+  tbody tr { border-top: 1px solid var(--border); }
+  details { margin-top: 14px; color: var(--muted); font-size: 13px; }
+  details p { margin-top: 7px; }
+  summary { cursor: pointer; }
+  @media (max-width: 650px) {
+    .charts { grid-template-columns: minmax(0, 1fr); }
+    canvas { height: 175px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Training dynamics</h1>
+    <p id="run-context"></p>
+  </header>
+  <noscript><p>Enable JavaScript to view the charts and step values.</p></noscript>
+  <div class="toolbar">
+    <div id="methods" role="group" aria-label="Show or hide methods"></div>
+    <label for="step">Step <input id="step" type="range" min="1" value="1">
+      <output id="step-value" for="step"></output>
+    </label>
+  </div>
+  <div class="charts">
+    <section>
+      <h2>Task MSE</h2>
+      <p>Regression error on each training batch</p>
+      <canvas id="task-loss" role="img" aria-label="Task MSE by training step and method"></canvas>
+    </section>
+    <section>
+      <h2>Encoder excitation</h2>
+      <p>Strength and spread of sample variation</p>
+      <canvas id="excitation" role="img" aria-label="Encoder excitation by training step and method"></canvas>
+    </section>
+    <section class="wide">
+      <div class="gate-header">
+        <h2>SADL demand and supply</h2>
+        <p id="gate-values"></p>
+      </div>
+      <p><span class="swatch" style="--series:#bca5ff"></span>Demand
+         &nbsp; <span class="swatch" style="--series:#55d4ae"></span>Supply
+         &nbsp; · &nbsp; Shading marks steps with an active penalty</p>
+      <canvas id="gate" role="img" aria-label="SADL demand and supply by training step, shaded when the penalty is active"></canvas>
+    </section>
+  </div>
+  <div class="readout">
+    <table aria-label="Selected step values by method">
+      <thead><tr><th scope="col">Method</th><th scope="col">Task MSE</th><th scope="col">Excitation</th></tr></thead>
+      <tbody id="step-values"></tbody>
+    </table>
+  </div>
+  <details>
+    <summary>What each method optimizes</summary>
+    <p><strong>Task only</strong> uses regression MSE. <strong>Endpoint covariance</strong> adds covariance matching on the projected features.</p>
+    <p><strong>SADL</strong> adds an adaptive encoder penalty to endpoint covariance. <strong>Encoder Var/Cov</strong> adds a VICReg-style variance floor and covariance penalty directly to the encoder alongside endpoint covariance.</p>
+  </details>
+</main>
+<script id="comparison-results" type="application/json"><!-- RESULTS --></script>
+<script>
+const results = JSON.parse(document.getElementById("comparison-results").textContent);
+const sadl = results.runs.find(run => run.name === "sadl");
+const count = sadl.steps.length;
+const colors = ["#bca5ff", "#77baff", "#f7ba76", "#9da9bf"];
+const patterns = [[], [7, 3], [2, 3], [10, 3, 2, 3]];
+const left = 58;
+const right = 16;
+const activeSteps = sadl.steps.map(step => sadl.supply_weight > 0 && step.supply_penalty > 0);
+const methods = results.runs.map((run, index) => ({
+  ...run, color: colors[index % colors.length], pattern: patterns[index % patterns.length],
+  visible: true,
+}));
+const slider = document.getElementById("step");
+const stepValue = document.getElementById("step-value");
+const stepValues = document.getElementById("step-values");
+const gateValues = document.getElementById("gate-values");
+slider.max = count;
+let selected = count - 1;
+
+document.getElementById("run-context").textContent =
+  `Seed ${results.seed} · ${results.samples} samples · ${results.epochs} epochs · ${count} steps · matched CPU runs`;
+
+const panels = [
+  {canvas: document.getElementById("task-loss"), methods, metric: "task_loss"},
+  {canvas: document.getElementById("excitation"), methods, metric: "encoder_excitation"},
+  {
+    canvas: document.getElementById("gate"),
+    methods: [
+      {steps: sadl.steps, color: colors[0], pattern: [], metric: "demand", visible: true},
+      {steps: sadl.steps, color: "#55d4ae", pattern: [5, 3], metric: "supply", visible: true},
+    ],
+    markActive: true,
+  },
+];
+
+function format(value) {
+  return value !== 0 && Math.abs(value) < 0.0001
+    ? value.toExponential(2)
+    : Number(value.toPrecision(4)).toString();
+}
+
+function drawChart(panel) {
+  const canvas = panel.canvas;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const pixelRatio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * pixelRatio);
+  canvas.height = Math.round(height * pixelRatio);
+  const context = canvas.getContext("2d");
+  context.scale(pixelRatio, pixelRatio);
+  context.font = "11px system-ui, sans-serif";
+
+  const top = 10;
+  const bottom = height - 24;
+  const plotWidth = width - left - right;
+  const x = step => count === 1 ? left + plotWidth / 2 : left + step * plotWidth / (count - 1);
+  let maximum = 0;
+  for (const method of panel.methods) {
+    for (const step of method.steps) maximum = Math.max(maximum, step[method.metric || panel.metric]);
+  }
+  const limit = panel.markActive ? 1 : (maximum * 1.05 || 1);
+  const y = value => bottom - (bottom - top) * value / limit;
+
+  if (panel.markActive) {
+    const halfStep = count === 1 ? plotWidth / 2 : plotWidth / (2 * (count - 1));
+    context.fillStyle = "#bca5ff18";
+    for (let index = 0; index < count; index++) {
+      if (!activeSteps[index]) continue;
+      const start = Math.max(left, x(index) - halfStep);
+      const end = Math.min(width - right, x(index) + halfStep);
+      context.fillRect(start, top, end - start, bottom - top);
+    }
+  }
+
+  context.textAlign = "right";
+  context.textBaseline = "middle";
+  context.fillStyle = "#a4aec2";
+  context.strokeStyle = "#2b3040";
+  for (let tick = 0; tick <= 4; tick++) {
+    const value = limit * tick / 4;
+    context.fillText(format(value), left - 8, y(value));
+    context.beginPath();
+    context.moveTo(left, y(value));
+    context.lineTo(width - right, y(value));
+    context.stroke();
+  }
+  context.textAlign = "center";
+  const ticks = new Set([0, Math.round((count - 1) / 3), Math.round(2 * (count - 1) / 3), count - 1]);
+  for (const tick of ticks) context.fillText(tick + 1, x(tick), bottom + 15);
+
+  context.strokeStyle = "#e0e5f180";
+  context.beginPath();
+  context.moveTo(x(selected), top);
+  context.lineTo(x(selected), bottom);
+  context.stroke();
+
+  for (const method of panel.methods) {
+    if (!method.visible) continue;
+    const metric = method.metric || panel.metric;
+    context.strokeStyle = method.color;
+    context.fillStyle = method.color;
+    context.lineWidth = 1.7;
+    context.setLineDash(method.pattern);
+    context.beginPath();
+    context.moveTo(x(0), y(method.steps[0][metric]));
+    for (let index = 1; index < count; index++) {
+      context.lineTo(x(index), y(method.steps[index][metric]));
+    }
+    context.stroke();
+    context.setLineDash([]);
+    context.beginPath();
+    context.arc(x(selected), y(method.steps[selected][metric]), 3.2, 0, 2 * Math.PI);
+    context.fill();
+  }
+}
+
+function selectStep(index) {
+  selected = index;
+  slider.value = index + 1;
+  stepValue.value = `${index + 1} / ${count}`;
+  const gate = sadl.steps[index];
+  gateValues.textContent =
+    `Demand ${format(gate.demand)} · Supply ${format(gate.supply)} · Penalty ${activeSteps[index] ? "active" : "off"}`;
+  stepValues.replaceChildren();
+  for (const method of methods) {
+    if (!method.visible) continue;
+    const row = stepValues.insertRow();
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.style.color = method.color;
+    name.textContent = method.label;
+    row.append(name);
+    row.insertCell().textContent = format(method.steps[index].task_loss);
+    row.insertCell().textContent = format(method.steps[index].encoder_excitation);
+  }
+  for (const panel of panels) drawChart(panel);
+}
+
+for (const method of methods) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-pressed", "true");
+  const swatch = document.createElement("span");
+  swatch.className = "swatch";
+  swatch.style.setProperty("--series", method.color);
+  if (method.pattern.length) swatch.style.borderTopStyle = "dashed";
+  swatch.setAttribute("aria-hidden", "true");
+  button.append(swatch, method.label);
+  button.addEventListener("click", () => {
+    method.visible = !method.visible;
+    button.setAttribute("aria-pressed", method.visible);
+    selectStep(selected);
+  });
+  document.getElementById("methods").append(button);
+}
+
+slider.addEventListener("input", () => selectStep(Number(slider.value) - 1));
+for (const panel of panels) {
+  function moveCursor(event) {
+    const plotWidth = panel.canvas.clientWidth - left - right;
+    const fraction = (event.offsetX - left) / plotWidth;
+    const index = Math.round(Math.max(0, Math.min(1, fraction)) * (count - 1));
+    if (index !== selected) selectStep(index);
+  }
+  panel.canvas.addEventListener("pointermove", event => {
+    if (event.pointerType === "mouse") moveCursor(event);
+  });
+  panel.canvas.addEventListener("pointerdown", moveCursor);
+  new ResizeObserver(() => drawChart(panel)).observe(panel.canvas);
+}
+selectStep(selected);
+</script>
+</body>
+</html>

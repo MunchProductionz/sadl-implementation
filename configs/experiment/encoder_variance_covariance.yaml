@@ -1,0 +1,5 @@
+training:
+  encoder_variance_covariance_weight: 1.0
+
+sadl:
+  supply_weight: 0.0

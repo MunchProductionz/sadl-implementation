@@ -14,6 +14,7 @@ from sadl.loss import (
     supply_shortfall,
     transmission_capacity,
 )
+from sadl.loss.variance_covariance import encoder_variance_covariance_penalty
 
 
 class SadlTests(TestCase):
@@ -40,6 +41,24 @@ class SadlTests(TestCase):
             with self.subTest(features=features):
                 score = excitation_capacity(features, feature_statistics(features), self.config.sadl)
                 self.assertAlmostEqual(score.item(), expected, places=6)
+
+    def test_encoder_variance_covariance_penalizes_weak_or_correlated_features(self) -> None:
+        """Check healthy features, a variance-floor gradient, and decorrelation."""
+        independent = torch.tensor([[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]])
+        epsilon = self.config.sadl.epsilon
+        self.assertEqual(encoder_variance_covariance_penalty(independent, epsilon).item(), 0.0)
+
+        weak = (independent * 0.25).requires_grad_()
+        penalty = encoder_variance_covariance_penalty(weak, epsilon)
+        (gradient,) = torch.autograd.grad(penalty, weak)
+        self.assertGreater(penalty.item(), 0.0)
+        self.assertLess((gradient * weak).sum().item(), 0.0)
+
+        duplicated = independent[:, :1].expand(-1, 2)
+        self.assertAlmostEqual(
+            encoder_variance_covariance_penalty(duplicated, epsilon).item(), (4 / 3) ** 2,
+            places=6,
+        )
 
     def test_transmission_matches_analytic_alignment(self) -> None:
         """Check a one-mode channel and an orthogonal endpoint with a different width."""

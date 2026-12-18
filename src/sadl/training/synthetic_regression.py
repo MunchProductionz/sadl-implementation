@@ -1,6 +1,6 @@
 """Train a small regression model with SADL on seeded synthetic data."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import lightning
 import torch
@@ -9,6 +9,7 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from sadl.config import ExperimentConfig
 from sadl.loss import compute_sadl_loss, feature_statistics, identity_like
+from sadl.loss.variance_covariance import encoder_variance_covariance_penalty
 
 
 def build_training_loader(config: ExperimentConfig) -> DataLoader:
@@ -32,10 +33,15 @@ def covariance_regularizer(projected_features: Tensor) -> Tensor:
 
 
 class SyntheticRegression(lightning.LightningModule):
-    def __init__(self, config: ExperimentConfig) -> None:
+    def __init__(
+        self,
+        config: ExperimentConfig,
+        record_step: Callable[[dict[str, Tensor]], None] | None = None,
+    ) -> None:
         """Create the encoder, projector, and regression head."""
         super().__init__()
         self.config = config
+        self.record_step = record_step
         self.encoder = nn.Linear(config.model.input_width, config.model.encoder_width)
         self.projector = nn.Sequential(
             nn.Linear(config.model.encoder_width, config.model.projector_width),
@@ -65,23 +71,30 @@ class SyntheticRegression(lightning.LightningModule):
             zero_reference,
             self.config.sadl,
         )
+        total_loss = result.total_loss
+        encoder_weight = self.config.training.encoder_variance_covariance_weight
+        if encoder_weight > 0:
+            encoder_penalty = encoder_variance_covariance_penalty(
+                encoder_features, self.config.sadl.epsilon
+            )
+            total_loss = total_loss + encoder_weight * encoder_penalty
+
+        metrics = {
+            "task_loss": task_loss.detach(),
+            "demand_regularizer_loss": result.demand_regularizer_loss.detach(),
+            "supply_penalty": result.supply_penalty.detach(),
+            "total_loss": total_loss.detach(),
+            "demand": result.demand,
+            "supply": result.supply,
+            "encoder_excitation": result.encoder_excitation,
+            "transmission": result.transmission,
+        }
         self.log_dict(
-            {
-                "task_loss": task_loss.detach(),
-                "demand_regularizer_loss": result.demand_regularizer_loss.detach(),
-                "supply_penalty": result.supply_penalty.detach(),
-                "total_loss": result.total_loss.detach(),
-                "demand": result.demand,
-                "supply": result.supply,
-                "encoder_excitation": result.encoder_excitation,
-                "transmission": result.transmission,
-            },
-            on_step=False,
-            on_epoch=True,
-            logger=False,
-            batch_size=inputs.size(0),
+            metrics, on_step=False, on_epoch=True, logger=False, batch_size=inputs.size(0)
         )
-        return result.total_loss
+        if self.record_step is not None:
+            self.record_step(metrics)
+        return total_loss
 
     def configure_optimizers(self) -> torch.optim.Adam:
         """Optimize the toy model with Adam."""

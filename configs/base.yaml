@@ -7,6 +7,7 @@ data:
 training:
   max_epochs: 5
   learning_rate: 0.001
+  encoder_variance_covariance_weight: 0.0
 
 model:
   input_width: 8

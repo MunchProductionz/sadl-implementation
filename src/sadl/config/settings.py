@@ -33,6 +33,7 @@ class ModelConfig(ProjectConfigModel):
 class TrainingConfig(ProjectConfigModel):
     max_epochs: int = Field(gt=0)
     learning_rate: float = Field(gt=0)
+    encoder_variance_covariance_weight: float = Field(ge=0)
 
 
 class SadlConfig(ProjectConfigModel):
