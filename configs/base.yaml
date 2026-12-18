@@ -7,3 +7,17 @@ data:
 training:
   max_epochs: 5
   learning_rate: 0.001
+
+model:
+  input_width: 8
+  encoder_width: 8
+  projector_width: 4
+  encoder_initial_weight_scale: 0.01
+  encoder_initial_bias: 1.0
+
+sadl:
+  demand_weight: 0.1
+  supply_weight: 0.01
+  capacity_scale: 9.0
+  ridge_coefficient: 0.001
+  epsilon: 0.000001
