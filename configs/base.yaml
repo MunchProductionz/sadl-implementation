@@ -1,0 +1,9 @@
+seed: 42
+
+data:
+  num_samples: 128
+  batch_size: 16
+
+training:
+  max_epochs: 5
+  learning_rate: 0.001

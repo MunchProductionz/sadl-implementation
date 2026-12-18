@@ -1,0 +1,5 @@
+data:
+  num_samples: 32
+
+training:
+  max_epochs: 1
