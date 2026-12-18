@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SADL training comparison</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: Inter, system-ui, sans-serif;
+    background: #101218;
+    color: #ebedf3;
+    --panel: #181b24;
+    --border: #2b3040;
+    --muted: #a4aec2;
+    --sadl: #bca5ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1120px; padding: clamp(20px, 5vw, 52px); margin: auto; }
+  h1 { margin: 0 0 6px; font-size: clamp(25px, 4vw, 36px); letter-spacing: -.035em; }
+  h2 { margin: 0; font-size: 16px; }
+  p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+  .toolbar { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 24px 0 14px; }
+  #methods { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    font: inherit; font-size: 13px; font-weight: 540; color: inherit;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; cursor: pointer;
+  }
+  button[aria-pressed="false"] { background: transparent; color: var(--muted); text-decoration: line-through; }
+  .swatch { display: inline-block; width: 12px; margin-right: 7px; vertical-align: .23em; border-top: 2px solid var(--series); }
+  label { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 13px; }
+  output, td { font-variant-numeric: tabular-nums; }
+  output { min-width: 7ch; }
+  input[type="range"] { margin: 0; width: clamp(96px, 17vw, 175px); accent-color: var(--sadl); }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  section, .readout { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 15px; }
+  .wide { grid-column: 1 / -1; }
+  canvas { display: block; width: 100%; height: 192px; margin-top: 8px; cursor: crosshair; }
+  .gate-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+  .gate-header p { align-self: center; }
+  .readout { margin-top: 12px; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; text-align: right; font-size: 13px; }
+  th { font-weight: 550; }
+  th:first-child { text-align: left; }
+  thead { color: var(--muted); }
+  th, td { padding: 6px; white-space: nowrap; }
+  tbody tr { border-top: 1px solid var(--border); }
+  details { margin-top: 14px; color: var(--muted); font-size: 13px; }
+  details p { margin-top: 7px; }
+  summary { cursor: pointer; }
+  @media (max-width: 650px) {
+    .charts { grid-template-columns: minmax(0, 1fr); }
+    canvas { height: 175px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Training dynamics</h1>
+    <p id="run-context"></p>
+  </header>
+  <noscript><p>Enable JavaScript to view the charts and step values.</p></noscript>
+  <div class="toolbar">
+    <div id="methods" role="group" aria-label="Show or hide methods"></div>
+    <label for="step">Step <input id="step" type="range" min="1" value="1">
+      <output id="step-value" for="step"></output>
+    </label>
+  </div>
+  <div class="charts">
+    <section>
+      <h2>Task MSE</h2>
+      <p>Regression error on each training batch</p>
+      <canvas id="task-loss" role="img" aria-label="Task MSE by training step and method"></canvas>
+    </section>
+    <section>
+      <h2>Encoder excitation</h2>
+      <p>Strength and spread of sample variation</p>
+      <canvas id="excitation" role="img" aria-label="Encoder excitation by training step and method"></canvas>
+    </section>
+    <section class="wide">
+      <div class="gate-header">
+        <h2>SADL demand and supply</h2>
+        <p id="gate-values"></p>
+      </div>
+      <p><span class="swatch" style="--series:#bca5ff"></span>Demand
+         &nbsp; <span class="swatch" style="--series:#55d4ae"></span>Supply
+         &nbsp; · &nbsp; Shading marks steps with an active penalty</p>
+      <canvas id="gate" role="img" aria-label="SADL demand and supply by training step, shaded when the penalty is active"></canvas>
+    </section>
+  </div>
+  <div class="readout">
+    <table aria-label="Selected step values by method">
+      <thead><tr><th scope="col">Method</th><th scope="col">Task MSE</th><th scope="col">Excitation</th></tr></thead>
+      <tbody id="step-values"></tbody>
+    </table>
+  </div>
+  <details>
+    <summary>What each method optimizes</summary>
+    <p><strong>Task only</strong> uses regression MSE. <strong>Endpoint covariance</strong> adds covariance matching on the projected features.</p>
+    <p><strong>SADL</strong> adds an adaptive encoder penalty to endpoint covariance. <strong>Encoder Var/Cov</strong> adds a VICReg-style variance floor and covariance penalty directly to the encoder alongside endpoint covariance.</p>
+  </details>
+</main>
+<script id="comparison-results" type="application/json">{"seed":42,"epochs":5,"samples":128,"batch_size":16,"runs":[{"name":"sadl","label":"SADL","supply_weight":0.01,"steps":[{"task_loss":1.7696985006332397,"demand_regularizer_loss":0.1023903638124466,"supply_penalty":74.50183868408203,"total_loss":2.5249557495117188,"demand":0.6918349266052246,"supply":0.00012242820230312645,"encoder_excitation":0.00012242820230312645,"transmission":0.991736888885498},{"task_loss":1.6119776964187622,"demand_regularizer_loss":0.1015872210264206,"supply_penalty":69.72742462158203,"total_loss":2.319410800933838,"demand":0.6845973134040833,"supply":0.0001607889134902507,"encoder_excitation":0.0001607889134902507,"transmission":0.989824116230011},{"task_loss":1.3021677732467651,"demand_regularizer_loss":0.2087026834487915,"supply_penalty":54.083126068115234,"total_loss":1.8638694286346436,"demand":0.3469879627227783,"supply":0.00022105501557234675,"encoder_excitation":0.00022105501557234675,"transmission":0.9697517156600952},{"task_loss":1.5620441436767578,"demand_regularizer_loss":0.22116471827030182,"supply_penalty":45.72856521606445,"total_loss":2.0414462089538574,"demand":0.2872832417488098,"supply":0.000331266550347209,"encoder_excitation":0.000331266550347209,"transmission":0.969083845615387},{"task_loss":0.47625619173049927,"demand_regularizer_loss":0.19852444529533386,"supply_penalty":54.793670654296875,"total_loss":1.044045329093933,"demand":0.3889298737049103,"supply":0.00023619494459126145,"encoder_excitation":0.00023619494459126145,"transmission":0.9792446494102478},{"task_loss":0.45793405175209045,"demand_regularizer_loss":0.16222599148750305,"supply_penalty":50.39335632324219,"total_loss":0.9780901670455933,"demand":0.5193505883216858,"supply":0.0004280222055967897,"encoder_excitation":0.0004280222055967897,"transmission":0.9610536098480225},{"task_loss":0.6620955467224121,"demand_regularizer_loss":0.22246558964252472,"supply_penalty":44.68263244628906,"total_loss":1.1311683654785156,"demand":0.2824471592903137,"supply":0.0003520971513353288,"encoder_excitation":0.0003520971513353288,"transmission":0.9792993068695068},{"task_loss":0.3604888319969177,"demand_regularizer_loss":0.212813600897789,"supply_penalty":42.659114837646484,"total_loss":0.808361291885376,"demand":0.33414265513420105,"supply":0.0004858382744714618,"encoder_excitation":0.0004858382744714618,"transmission":0.989771842956543},{"task_loss":0.5333676934242249,"demand_regularizer_loss":0.155915305018425,"supply_penalty":53.700340270996094,"total_loss":1.0859625339508057,"demand":0.5453826189041138,"supply":0.0003572363930288702,"encoder_excitation":0.0003572363930288702,"transmission":0.9882586598396301},{"task_loss":0.5251718163490295,"demand_regularizer_loss":0.25873300433158875,"supply_penalty":0.0,"total_loss":0.5510451197624207,"demand":0.0,"supply":0.0005972490762360394,"encoder_excitation":0.0005972490762360394,"transmission":0.9757099747657776},{"task_loss":0.8216617107391357,"demand_regularizer_loss":0.21779820322990417,"supply_penalty":36.06345748901367,"total_loss":1.2040760517120361,"demand":0.3110593259334564,"supply":0.0007659767288714647,"encoder_excitation":0.0007659767288714647,"transmission":0.9569252133369446},{"task_loss":0.23219670355319977,"demand_regularizer_loss":0.35236072540283203,"supply_penalty":0.0,"total_loss":0.2674327790737152,"demand":0.0,"supply":0.0009411948849447072,"encoder_excitation":0.0009411948849447072,"transmission":0.9871955513954163},{"task_loss":0.11566120386123657,"demand_regularizer_loss":0.2170160412788391,"supply_penalty":41.46327590942383,"total_loss":0.5519955158233643,"demand":0.3132457137107849,"supply":0.0004994700429961085,"encoder_excitation":0.0004994700429961085,"transmission":0.9798100590705872},{"task_loss":0.2152978777885437,"demand_regularizer_loss":0.40477219223976135,"supply_penalty":0.0,"total_loss":0.2557750940322876,"demand":0.0,"supply":0.0010749413631856441,"encoder_excitation":0.0010749413631856441,"transmission":0.9825027585029602},{"task_loss":1.3048014640808105,"demand_regularizer_loss":0.35120078921318054,"supply_penalty":0.0,"total_loss":1.3399215936660767,"demand":0.0,"supply":0.0017175325192511082,"encoder_excitation":0.0017175325192511082,"transmission":0.975680947303772},{"task_loss":0.23222601413726807,"demand_regularizer_loss":0.16034136712551117,"supply_penalty":37.43407440185547,"total_loss":0.6226009130477905,"demand":0.5310714244842529,"supply":0.0011684800265356898,"encoder_excitation":0.0011684800265356898,"transmission":0.992466151714325},{"task_loss":0.20638743042945862,"demand_regularizer_loss":0.3306579291820526,"supply_penalty":0.0,"total_loss":0.23945322632789612,"demand":0.0,"supply":0.001058394555002451,"encoder_excitation":0.001058394555002451,"transmission":0.9858869910240173},{"task_loss":0.3178579807281494,"demand_regularizer_loss":0.4288482367992401,"supply_penalty":0.0,"total_loss":0.36074280738830566,"demand":0.0,"supply":0.0010653319768607616,"encoder_excitation":0.0010653319768607616,"transmission":0.9904306530952454},{"task_loss":1.2837753295898438,"demand_regularizer_loss":0.391020268201828,"supply_penalty":0.0,"total_loss":1.3228774070739746,"demand":0.0,"supply":0.0015043086605146527,"encoder_excitation":0.0015043086605146527,"transmission":0.986285924911499},{"task_loss":0.2038329541683197,"demand_regularizer_loss":0.30679959058761597,"supply_penalty":0.0,"total_loss":0.23451291024684906,"demand":0.0,"supply":0.001143879140727222,"encoder_excitation":0.001143879140727222,"transmission":0.9941654801368713},{"task_loss":0.7403757572174072,"demand_regularizer_loss":0.36127641797065735,"supply_penalty":0.0,"total_loss":0.7765033841133118,"demand":0.0,"supply":0.0016360068693757057,"encoder_excitation":0.0016360068693757057,"transmission":0.9830571413040161},{"task_loss":0.029489926993846893,"demand_regularizer_loss":0.3445614278316498,"supply_penalty":0.0,"total_loss":0.06394606828689575,"demand":0.0,"supply":0.001092841848731041,"encoder_excitation":0.001092841848731041,"transmission":0.9945600032806396},{"task_loss":0.08978542685508728,"demand_regularizer_loss":0.4387093782424927,"supply_penalty":0.0,"total_loss":0.1336563676595688,"demand":0.0,"supply":0.0013853912241756916,"encoder_excitation":0.0013853912241756916,"transmission":0.9920235872268677},{"task_loss":0.23922492563724518,"demand_regularizer_loss":0.36818790435791016,"supply_penalty":0.0,"total_loss":0.27604371309280396,"demand":0.0,"supply":0.0011044461280107498,"encoder_excitation":0.0011044461280107498,"transmission":0.9891795516014099},{"task_loss":0.12839750945568085,"demand_regularizer_loss":0.4852762818336487,"supply_penalty":0.0,"total_loss":0.17692513763904572,"demand":0.0,"supply":0.0016622059047222137,"encoder_excitation":0.0016622059047222137,"transmission":0.9887694120407104},{"task_loss":0.1848352700471878,"demand_regularizer_loss":0.3512362241744995,"supply_penalty":0.0,"total_loss":0.21995890140533447,"demand":0.0,"supply":0.0014853870961815119,"encoder_excitation":0.0014853870961815119,"transmission":0.9895182251930237},{"task_loss":0.1455654501914978,"demand_regularizer_loss":0.547766387462616,"supply_penalty":0.0,"total_loss":0.2003420889377594,"demand":0.0,"supply":0.0014947797171771526,"encoder_excitation":0.0014947797171771526,"transmission":0.988714873790741},{"task_loss":0.1654035449028015,"demand_regularizer_loss":0.3641108274459839,"supply_penalty":0.0,"total_loss":0.20181462168693542,"demand":0.0,"supply":0.0013050810666754842,"encoder_excitation":0.0013050810666754842,"transmission":0.9933210015296936},{"task_loss":0.7212206721305847,"demand_regularizer_loss":0.42097681760787964,"supply_penalty":0.0,"total_loss":0.7633183598518372,"demand":0.0,"supply":0.0018754855263978243,"encoder_excitation":0.0018754855263978243,"transmission":0.9835169315338135},{"task_loss":0.1263686716556549,"demand_regularizer_loss":0.437410831451416,"supply_penalty":0.0,"total_loss":0.17010974884033203,"demand":0.0,"supply":0.0015796343795955181,"encoder_excitation":0.0015796343795955181,"transmission":0.9891164898872375},{"task_loss":0.02665867656469345,"demand_regularizer_loss":0.42284074425697327,"supply_penalty":0.0,"total_loss":0.06894275546073914,"demand":0.0,"supply":0.001576008042320609,"encoder_excitation":0.001576008042320609,"transmission":0.9903297424316406},{"task_loss":0.17541901767253876,"demand_regularizer_loss":0.44061556458473206,"supply_penalty":0.0,"total_loss":0.21948057413101196,"demand":0.0,"supply":0.0014306934317573905,"encoder_excitation":0.0014306934317573905,"transmission":0.9921284914016724},{"task_loss":0.2903737723827362,"demand_regularizer_loss":0.5771118998527527,"supply_penalty":0.0,"total_loss":0.348084956407547,"demand":0.0,"supply":0.0018821056000888348,"encoder_excitation":0.0018821056000888348,"transmission":0.9900172352790833},{"task_loss":0.035554978996515274,"demand_regularizer_loss":0.3141177296638489,"supply_penalty":0.0,"total_loss":0.06696675717830658,"demand":0.0,"supply":0.0015746725257486105,"encoder_excitation":0.0015746725257486105,"transmission":0.9909529685974121},{"task_loss":0.2839311957359314,"demand_regularizer_loss":0.43847572803497314,"supply_penalty":0.0,"total_loss":0.32777875661849976,"demand":0.0,"supply":0.001724323956295848,"encoder_excitation":0.001724323956295848,"transmission":0.9923234581947327},{"task_loss":0.16498343646526337,"demand_regularizer_loss":0.37228623032569885,"supply_penalty":0.0,"total_loss":0.20221206545829773,"demand":0.0,"supply":0.0018332242034375668,"encoder_excitation":0.0018332242034375668,"transmission":0.9810919761657715},{"task_loss":0.1781565248966217,"demand_regularizer_loss":0.38867509365081787,"supply_penalty":0.0,"total_loss":0.217024028301239,"demand":0.0,"supply":0.0014316366286948323,"encoder_excitation":0.0014316366286948323,"transmission":0.9636151194572449},{"task_loss":0.5362794995307922,"demand_regularizer_loss":0.5427064299583435,"supply_penalty":0.0,"total_loss":0.5905501246452332,"demand":0.0,"supply":0.0025977366603910923,"encoder_excitation":0.0025977366603910923,"transmission":0.9830342531204224},{"task_loss":0.017597895115613937,"demand_regularizer_loss":0.5314223766326904,"supply_penalty":0.0,"total_loss":0.07074013352394104,"demand":0.0,"supply":0.0012939784210175276,"encoder_excitation":0.0012939784210175276,"transmission":0.9787463545799255},{"task_loss":0.27769529819488525,"demand_regularizer_loss":0.4188033938407898,"supply_penalty":0.0,"total_loss":0.31957563757896423,"demand":0.0,"supply":0.0012876363471150398,"encoder_excitation":0.0012876363471150398,"transmission":0.9868136644363403}]},{"name":"endpoint_covariance","label":"Endpoint covariance","supply_weight":0.0,"steps":[{"task_loss":1.7696985006332397,"demand_regularizer_loss":0.1023903638124466,"supply_penalty":74.50183868408203,"total_loss":1.779937505722046,"demand":0.6918349266052246,"supply":0.00012242820230312645,"encoder_excitation":0.00012242820230312645,"transmission":0.991736888885498},{"task_loss":1.6127796173095703,"demand_regularizer_loss":0.10013164579868317,"supply_penalty":70.95032501220703,"total_loss":1.6227928400039673,"demand":0.6880040168762207,"supply":0.0001501616497989744,"encoder_excitation":0.0001501616497989744,"transmission":0.9828085899353027},{"task_loss":1.3001214265823364,"demand_regularizer_loss":0.21379117667675018,"supply_penalty":53.9487419128418,"total_loss":1.321500539779663,"demand":0.3232274651527405,"supply":0.00020774937001988292,"encoder_excitation":0.00020774937001988292,"transmission":0.9691634178161621},{"task_loss":1.5621416568756104,"demand_regularizer_loss":0.23059843480587006,"supply_penalty":44.21920394897461,"total_loss":1.5852015018463135,"demand":0.233541801571846,"supply":0.00030128442449495196,"encoder_excitation":0.00030128442449495196,"transmission":0.9742063879966736},{"task_loss":0.4634644091129303,"demand_regularizer_loss":0.20805276930332184,"supply_penalty":54.9820671081543,"total_loss":0.4842696785926819,"demand":0.34724488854408264,"supply":0.00020809720444958657,"encoder_excitation":0.00020809720444958657,"transmission":0.9787890315055847},{"task_loss":0.4481488764286041,"demand_regularizer_loss":0.1759897619485855,"supply_penalty":52.39649963378906,"total_loss":0.4657478630542755,"demand":0.4731473922729492,"supply":0.0003388898039702326,"encoder_excitation":0.0003388898039702326,"transmission":0.9562593698501587},{"task_loss":0.6466198563575745,"demand_regularizer_loss":0.2359379082918167,"supply_penalty":42.65229415893555,"total_loss":0.6702136397361755,"demand":0.19831833243370056,"supply":0.0002880966931115836,"encoder_excitation":0.0002880966931115836,"transmission":0.9776211380958557},{"task_loss":0.32223275303840637,"demand_regularizer_loss":0.2429838627576828,"supply_penalty":36.50346755981445,"total_loss":0.3465311527252197,"demand":0.14248126745224,"supply":0.00033771616290323436,"encoder_excitation":0.00033771616290323436,"transmission":0.9903886318206787},{"task_loss":0.51557457447052,"demand_regularizer_loss":0.1790015548467636,"supply_penalty":55.71955490112305,"total_loss":0.5334747433662415,"demand":0.4645082652568817,"supply":0.0002651829563546926,"encoder_excitation":0.0002651829563546926,"transmission":0.9864416718482971},{"task_loss":0.5031131505966187,"demand_regularizer_loss":0.31605732440948486,"supply_penalty":0.0,"total_loss":0.5347188711166382,"demand":0.0,"supply":0.0004313407698646188,"encoder_excitation":0.0004313407698646188,"transmission":0.9769984483718872},{"task_loss":0.7795573472976685,"demand_regularizer_loss":0.27656564116477966,"supply_penalty":0.0,"total_loss":0.8072139024734497,"demand":0.0,"supply":0.0005540800630114973,"encoder_excitation":0.0005540800630114973,"transmission":0.9523182511329651},{"task_loss":0.20689895749092102,"demand_regularizer_loss":0.4225136637687683,"supply_penalty":0.0,"total_loss":0.2491503208875656,"demand":0.0,"supply":0.0006578336469829082,"encoder_excitation":0.0006578336469829082,"transmission":0.9844932556152344},{"task_loss":0.09545215964317322,"demand_regularizer_loss":0.26045870780944824,"supply_penalty":0.0,"total_loss":0.12149803340435028,"demand":0.0,"supply":0.00035615518572740257,"encoder_excitation":0.00035615518572740257,"transmission":0.9823111891746521},{"task_loss":0.18156743049621582,"demand_regularizer_loss":0.4791835844516754,"supply_penalty":0.0,"total_loss":0.22948579490184784,"demand":0.0,"supply":0.0007347097271122038,"encoder_excitation":0.0007347097271122038,"transmission":0.982939600944519},{"task_loss":1.111558437347412,"demand_regularizer_loss":0.47099801898002625,"supply_penalty":0.0,"total_loss":1.1586582660675049,"demand":0.0,"supply":0.001335393637418747,"encoder_excitation":0.001335393637418747,"transmission":0.9664078950881958},{"task_loss":0.17110152542591095,"demand_regularizer_loss":0.2054106891155243,"supply_penalty":39.46784973144531,"total_loss":0.19164259731769562,"demand":0.36949896812438965,"supply":0.0006896005943417549,"encoder_excitation":0.0006896005943417549,"transmission":0.9934678077697754},{"task_loss":0.15524405241012573,"demand_regularizer_loss":0.4327969253063202,"supply_penalty":0.0,"total_loss":0.19852374494075775,"demand":0.0,"supply":0.0007597491494379938,"encoder_excitation":0.0007597491494379938,"transmission":0.9825178384780884},{"task_loss":0.28423622250556946,"demand_regularizer_loss":0.5172857642173767,"supply_penalty":0.0,"total_loss":0.33596479892730713,"demand":0.0,"supply":0.0007463280926458538,"encoder_excitation":0.0007463280926458538,"transmission":0.9886575937271118},{"task_loss":1.247769832611084,"demand_regularizer_loss":0.4906575083732605,"supply_penalty":0.0,"total_loss":1.2968355417251587,"demand":0.0,"supply":0.0010279039852321148,"encoder_excitation":0.0010279039852321148,"transmission":0.9852610230445862},{"task_loss":0.19447216391563416,"demand_regularizer_loss":0.40467292070388794,"supply_penalty":0.0,"total_loss":0.23493945598602295,"demand":0.0,"supply":0.0007315488765016198,"encoder_excitation":0.0007315488765016198,"transmission":0.9926337003707886},{"task_loss":0.7002696990966797,"demand_regularizer_loss":0.45119816064834595,"supply_penalty":0.0,"total_loss":0.7453895211219788,"demand":0.0,"supply":0.0010777252027764916,"encoder_excitation":0.0010777252027764916,"transmission":0.9844600558280945},{"task_loss":0.022788317874073982,"demand_regularizer_loss":0.4241623282432556,"supply_penalty":0.0,"total_loss":0.06520455330610275,"demand":0.0,"supply":0.0006334910867735744,"encoder_excitation":0.0006334910867735744,"transmission":0.995037853717804},{"task_loss":0.07986273616552353,"demand_regularizer_loss":0.47637853026390076,"supply_penalty":0.0,"total_loss":0.12750059366226196,"demand":0.0,"supply":0.0009503635810688138,"encoder_excitation":0.0009503635810688138,"transmission":0.9874058365821838},{"task_loss":0.23872506618499756,"demand_regularizer_loss":0.4448676109313965,"supply_penalty":0.0,"total_loss":0.2832118272781372,"demand":0.0,"supply":0.0006762021221220493,"encoder_excitation":0.0006762021221220493,"transmission":0.989922285079956},{"task_loss":0.12089807540178299,"demand_regularizer_loss":0.5436822772026062,"supply_penalty":0.0,"total_loss":0.175266295671463,"demand":0.0,"supply":0.0010805224301293492,"encoder_excitation":0.0010805224301293492,"transmission":0.9830142259597778},{"task_loss":0.16682502627372742,"demand_regularizer_loss":0.4472782015800476,"supply_penalty":0.0,"total_loss":0.21155284345149994,"demand":0.0,"supply":0.0011003809049725533,"encoder_excitation":0.0011003809049725533,"transmission":0.9855064749717712},{"task_loss":0.14513546228408813,"demand_regularizer_loss":0.5788784027099609,"supply_penalty":0.0,"total_loss":0.203023299574852,"demand":0.0,"supply":0.0010533692548051476,"encoder_excitation":0.0010533692548051476,"transmission":0.9791237115859985},{"task_loss":0.1641663908958435,"demand_regularizer_loss":0.449673593044281,"supply_penalty":0.0,"total_loss":0.20913374423980713,"demand":0.0,"supply":0.0007979816291481256,"encoder_excitation":0.0007979816291481256,"transmission":0.9782117009162903},{"task_loss":0.7133083343505859,"demand_regularizer_loss":0.4712364971637726,"supply_penalty":0.0,"total_loss":0.7604320049285889,"demand":0.0,"supply":0.0013493698788806796,"encoder_excitation":0.0013493698788806796,"transmission":0.9658686518669128},{"task_loss":0.1061047911643982,"demand_regularizer_loss":0.5328097343444824,"supply_penalty":0.0,"total_loss":0.1593857705593109,"demand":0.0,"supply":0.0010357676073908806,"encoder_excitation":0.0010357676073908806,"transmission":0.9842345118522644},{"task_loss":0.023097896948456764,"demand_regularizer_loss":0.47200003266334534,"supply_penalty":0.0,"total_loss":0.07029790431261063,"demand":0.0,"supply":0.0009944248013198376,"encoder_excitation":0.0009944248013198376,"transmission":0.9864338636398315},{"task_loss":0.17425163090229034,"demand_regularizer_loss":0.48581773042678833,"supply_penalty":0.0,"total_loss":0.22283340990543365,"demand":0.0,"supply":0.0009503167821094394,"encoder_excitation":0.0009503167821094394,"transmission":0.9787532091140747},{"task_loss":0.2842971086502075,"demand_regularizer_loss":0.598992109298706,"supply_penalty":0.0,"total_loss":0.3441963195800781,"demand":0.0,"supply":0.0012856284156441689,"encoder_excitation":0.0012856284156441689,"transmission":0.9767240881919861},{"task_loss":0.02886464074254036,"demand_regularizer_loss":0.36887919902801514,"supply_penalty":0.0,"total_loss":0.06575256586074829,"demand":0.0,"supply":0.0009633122244849801,"encoder_excitation":0.0009633122244849801,"transmission":0.9879584908485413},{"task_loss":0.27975714206695557,"demand_regularizer_loss":0.48753634095191956,"supply_penalty":0.0,"total_loss":0.32851076126098633,"demand":0.0,"supply":0.00114929536357522,"encoder_excitation":0.00114929536357522,"transmission":0.9648145437240601},{"task_loss":0.1597321629524231,"demand_regularizer_loss":0.4121261537075043,"supply_penalty":0.0,"total_loss":0.20094478130340576,"demand":0.0,"supply":0.0012093775440007448,"encoder_excitation":0.0012093775440007448,"transmission":0.9687789082527161},{"task_loss":0.17832443118095398,"demand_regularizer_loss":0.42413127422332764,"supply_penalty":0.0,"total_loss":0.22073756158351898,"demand":0.0,"supply":0.0009354013600386679,"encoder_excitation":0.0009354013600386679,"transmission":0.9578307271003723},{"task_loss":0.5389913320541382,"demand_regularizer_loss":0.5606319308280945,"supply_penalty":0.0,"total_loss":0.5950545072555542,"demand":0.0,"supply":0.001875601359643042,"encoder_excitation":0.001875601359643042,"transmission":0.9491980671882629},{"task_loss":0.018777424469590187,"demand_regularizer_loss":0.4850083589553833,"supply_penalty":0.0,"total_loss":0.06727825850248337,"demand":0.0,"supply":0.0009816280798986554,"encoder_excitation":0.0009816280798986554,"transmission":0.9711888432502747},{"task_loss":0.2794562578201294,"demand_regularizer_loss":0.42238959670066833,"supply_penalty":0.0,"total_loss":0.3216952085494995,"demand":0.0,"supply":0.0008510014158673584,"encoder_excitation":0.0008510014158673584,"transmission":0.9731115102767944}]},{"name":"encoder_variance_covariance","label":"Encoder Var/Cov","supply_weight":0.0,"steps":[{"task_loss":1.7696985006332397,"demand_regularizer_loss":0.1023903638124466,"supply_penalty":74.50183868408203,"total_loss":2.7741360664367676,"demand":0.6918349266052246,"supply":0.00012242820230312645,"encoder_excitation":0.00012242820230312645,"transmission":0.991736888885498},{"task_loss":1.6127818822860718,"demand_regularizer_loss":0.10013161599636078,"supply_penalty":70.95032501220703,"total_loss":2.616396903991699,"demand":0.6880040168762207,"supply":0.0001501616497989744,"encoder_excitation":0.0001501616497989744,"transmission":0.9828070402145386},{"task_loss":1.3002619743347168,"demand_regularizer_loss":0.21372222900390625,"supply_penalty":53.95732116699219,"total_loss":2.314267635345459,"demand":0.3235566020011902,"supply":0.00020783992658834904,"encoder_excitation":0.00020783992658834904,"transmission":0.9691846966743469},{"task_loss":1.562399983406067,"demand_regularizer_loss":0.23046624660491943,"supply_penalty":44.25221633911133,"total_loss":2.576472520828247,"demand":0.2343776375055313,"supply":0.0003016142873093486,"encoder_excitation":0.0003016142873093486,"transmission":0.9743344783782959},{"task_loss":0.46377870440483093,"demand_regularizer_loss":0.20793306827545166,"supply_penalty":54.976680755615234,"total_loss":1.4770883321762085,"demand":0.3478059768676758,"supply":0.00020851116278208792,"encoder_excitation":0.00020851116278208792,"transmission":0.9789270758628845},{"task_loss":0.44837436079978943,"demand_regularizer_loss":0.1758573204278946,"supply_penalty":52.359214782714844,"total_loss":1.45656156539917,"demand":0.4736352562904358,"supply":0.0003401180147193372,"encoder_excitation":0.0003401180147193372,"transmission":0.9563683867454529},{"task_loss":0.6470283269882202,"demand_regularizer_loss":0.23588857054710388,"supply_penalty":42.62747573852539,"total_loss":1.6618030071258545,"demand":0.1987299770116806,"supply":0.0002892478369176388,"encoder_excitation":0.0002892478369176388,"transmission":0.977802038192749},{"task_loss":0.32273629307746887,"demand_regularizer_loss":0.24244102835655212,"supply_penalty":36.884422302246094,"total_loss":1.3375706672668457,"demand":0.14795304834842682,"supply":0.0003398364642634988,"encoder_excitation":0.0003398364642634988,"transmission":0.9904070496559143},{"task_loss":0.5158742666244507,"demand_regularizer_loss":0.17865340411663055,"supply_penalty":55.673484802246094,"total_loss":1.5253747701644897,"demand":0.46587854623794556,"supply":0.000266793358605355,"encoder_excitation":0.000266793358605355,"transmission":0.9865270853042603},{"task_loss":0.5036821961402893,"demand_regularizer_loss":0.314945250749588,"supply_penalty":0.0,"total_loss":1.5246102809906006,"demand":0.0,"supply":0.00043405586620792747,"encoder_excitation":0.00043405586620792747,"transmission":0.9768047332763672},{"task_loss":0.7807276248931885,"demand_regularizer_loss":0.27506834268569946,"supply_penalty":0.0,"total_loss":1.7960678339004517,"demand":0.0,"supply":0.0005581255536526442,"encoder_excitation":0.0005581255536526442,"transmission":0.9520310163497925},{"task_loss":0.2075323462486267,"demand_regularizer_loss":0.42084190249443054,"supply_penalty":0.0,"total_loss":1.2368100881576538,"demand":0.0,"supply":0.0006630663410760462,"encoder_excitation":0.0006630663410760462,"transmission":0.9845686554908752},{"task_loss":0.09597459435462952,"demand_regularizer_loss":0.25905194878578186,"supply_penalty":0.0,"total_loss":1.1121937036514282,"demand":0.0,"supply":0.00035900648799724877,"encoder_excitation":0.00035900648799724877,"transmission":0.9821898341178894},{"task_loss":0.1822676658630371,"demand_regularizer_loss":0.47771212458610535,"supply_penalty":0.0,"total_loss":1.216489315032959,"demand":0.0,"supply":0.0007418900495395064,"encoder_excitation":0.0007418900495395064,"transmission":0.9829648733139038},{"task_loss":1.116626262664795,"demand_regularizer_loss":0.467595636844635,"supply_penalty":0.0,"total_loss":2.1446688175201416,"demand":0.0,"supply":0.0013450097758322954,"encoder_excitation":0.0013450097758322954,"transmission":0.966701865196228},{"task_loss":0.17306621372699738,"demand_regularizer_loss":0.20326672494411469,"supply_penalty":39.596900939941406,"total_loss":1.1797130107879639,"demand":0.37854263186454773,"supply":0.0006992794806137681,"encoder_excitation":0.0006992794806137681,"transmission":0.9934542775154114},{"task_loss":0.15699462592601776,"demand_regularizer_loss":0.42952707409858704,"supply_penalty":0.0,"total_loss":1.1860405206680298,"demand":0.0,"supply":0.0007675974047742784,"encoder_excitation":0.0007675974047742784,"transmission":0.9826867580413818},{"task_loss":0.2849661707878113,"demand_regularizer_loss":0.5159363150596619,"supply_penalty":0.0,"total_loss":1.3227856159210205,"demand":0.0,"supply":0.0007540091755799949,"encoder_excitation":0.0007540091755799949,"transmission":0.9887802004814148},{"task_loss":1.248640537261963,"demand_regularizer_loss":0.48812738060951233,"supply_penalty":0.0,"total_loss":2.2814388275146484,"demand":0.0,"supply":0.0010405929060652852,"encoder_excitation":0.0010405929060652852,"transmission":0.9853528738021851},{"task_loss":0.1942330300807953,"demand_regularizer_loss":0.4019101560115814,"supply_penalty":0.0,"total_loss":1.2207156419754028,"demand":0.0,"supply":0.000742033589631319,"encoder_excitation":0.000742033589631319,"transmission":0.9927941560745239},{"task_loss":0.7012118101119995,"demand_regularizer_loss":0.44883009791374207,"supply_penalty":0.0,"total_loss":1.7296384572982788,"demand":0.0,"supply":0.001093710889108479,"encoder_excitation":0.001093710889108479,"transmission":0.9845459461212158},{"task_loss":0.022814888507127762,"demand_regularizer_loss":0.4230552911758423,"supply_penalty":0.0,"total_loss":1.0524905920028687,"demand":0.0,"supply":0.0006455478142015636,"encoder_excitation":0.0006455478142015636,"transmission":0.9951216578483582},{"task_loss":0.07983950525522232,"demand_regularizer_loss":0.47600260376930237,"supply_penalty":0.0,"total_loss":1.1119768619537354,"demand":0.0,"supply":0.0009648987324908376,"encoder_excitation":0.0009648987324908376,"transmission":0.9878350496292114},{"task_loss":0.2384473979473114,"demand_regularizer_loss":0.4429096281528473,"supply_penalty":0.0,"total_loss":1.2695932388305664,"demand":0.0,"supply":0.0006892062956467271,"encoder_excitation":0.0006892062956467271,"transmission":0.9901107549667358},{"task_loss":0.12080104649066925,"demand_regularizer_loss":0.5424899458885193,"supply_penalty":0.0,"total_loss":1.1589921712875366,"demand":0.0,"supply":0.001101963222026825,"encoder_excitation":0.001101963222026825,"transmission":0.9837895631790161},{"task_loss":0.16683577001094818,"demand_regularizer_loss":0.44541409611701965,"supply_penalty":0.0,"total_loss":1.1949291229248047,"demand":0.0,"supply":0.0011167586781084538,"encoder_excitation":0.0011167586781084538,"transmission":0.9862609505653381},{"task_loss":0.14477504789829254,"demand_regularizer_loss":0.5794422626495361,"supply_penalty":0.0,"total_loss":1.187006950378418,"demand":0.0,"supply":0.0010713910451158881,"encoder_excitation":0.0010713910451158881,"transmission":0.9801020622253418},{"task_loss":0.16402100026607513,"demand_regularizer_loss":0.4478394091129303,"supply_penalty":0.0,"total_loss":1.1945176124572754,"demand":0.0,"supply":0.0008165664621628821,"encoder_excitation":0.0008165664621628821,"transmission":0.9798887968063354},{"task_loss":0.7133995890617371,"demand_regularizer_loss":0.46998611092567444,"supply_penalty":0.0,"total_loss":1.742345929145813,"demand":0.0,"supply":0.0013746500480920076,"encoder_excitation":0.0013746500480920076,"transmission":0.9675114750862122},{"task_loss":0.10657992959022522,"demand_regularizer_loss":0.5301775336265564,"supply_penalty":0.0,"total_loss":1.14360511302948,"demand":0.0,"supply":0.00106084777507931,"encoder_excitation":0.00106084777507931,"transmission":0.9850029349327087},{"task_loss":0.02295207791030407,"demand_regularizer_loss":0.47163817286491394,"supply_penalty":0.0,"total_loss":1.0542892217636108,"demand":0.0,"supply":0.0010210148757323623,"encoder_excitation":0.0010210148757323623,"transmission":0.9872432947158813},{"task_loss":0.17408668994903564,"demand_regularizer_loss":0.4855134189128876,"supply_penalty":0.0,"total_loss":1.2074562311172485,"demand":0.0,"supply":0.0009751336183398962,"encoder_excitation":0.0009751336183398962,"transmission":0.9806346893310547},{"task_loss":0.2841707468032837,"demand_regularizer_loss":0.5996424555778503,"supply_penalty":0.0,"total_loss":1.3265354633331299,"demand":0.0,"supply":0.0013181606773287058,"encoder_excitation":0.0013181606773287058,"transmission":0.9787343740463257},{"task_loss":0.028873685747385025,"demand_regularizer_loss":0.3691522181034088,"supply_penalty":0.0,"total_loss":1.0501638650894165,"demand":0.0,"supply":0.000994231435470283,"encoder_excitation":0.000994231435470283,"transmission":0.9887797832489014},{"task_loss":0.279629111289978,"demand_regularizer_loss":0.48652389645576477,"supply_penalty":0.0,"total_loss":1.3116552829742432,"demand":0.0,"supply":0.0011831058654934168,"encoder_excitation":0.0011831058654934168,"transmission":0.9703842997550964},{"task_loss":0.1594894379377365,"demand_regularizer_loss":0.41153064370155334,"supply_penalty":0.0,"total_loss":1.1832572221755981,"demand":0.0,"supply":0.0012471330119296908,"encoder_excitation":0.0012471330119296908,"transmission":0.9709286093711853},{"task_loss":0.17820172011852264,"demand_regularizer_loss":0.42364242672920227,"supply_penalty":0.0,"total_loss":1.2053412199020386,"demand":0.0,"supply":0.0009659109055064619,"encoder_excitation":0.0009659109055064619,"transmission":0.9582985043525696},{"task_loss":0.5388121008872986,"demand_regularizer_loss":0.560810923576355,"supply_penalty":0.0,"total_loss":1.5740127563476562,"demand":0.0,"supply":0.0019310846691951156,"encoder_excitation":0.0019310846691951156,"transmission":0.9530571699142456},{"task_loss":0.018714381381869316,"demand_regularizer_loss":0.48988020420074463,"supply_penalty":0.0,"total_loss":1.0523464679718018,"demand":0.0,"supply":0.0010085896356031299,"encoder_excitation":0.0010085896356031299,"transmission":0.9731125831604004},{"task_loss":0.279439240694046,"demand_regularizer_loss":0.4241344928741455,"supply_penalty":0.0,"total_loss":1.3071231842041016,"demand":0.0,"supply":0.0008823960088193417,"encoder_excitation":0.0008823960088193417,"transmission":0.9756788015365601}]},{"name":"task_only","label":"Task only","supply_weight":0.0,"steps":[{"task_loss":1.7696985006332397,"demand_regularizer_loss":0.1023903638124466,"supply_penalty":74.50183868408203,"total_loss":1.7696985006332397,"demand":0.6918349266052246,"supply":0.00012242820230312645,"encoder_excitation":0.00012242820230312645,"transmission":0.991736888885498},{"task_loss":1.612780213356018,"demand_regularizer_loss":0.10013171285390854,"supply_penalty":70.95032501220703,"total_loss":1.612780213356018,"demand":0.6880038380622864,"supply":0.0001501616497989744,"encoder_excitation":0.0001501616497989744,"transmission":0.9828096628189087},{"task_loss":1.3004388809204102,"demand_regularizer_loss":0.2139773666858673,"supply_penalty":53.91191864013672,"total_loss":1.3004388809204102,"demand":0.322318434715271,"supply":0.00020768470130860806,"encoder_excitation":0.00020768470130860806,"transmission":0.969147264957428},{"task_loss":1.5649117231369019,"demand_regularizer_loss":0.23199738562107086,"supply_penalty":43.685516357421875,"total_loss":1.5649117231369019,"demand":0.22473621368408203,"supply":0.00030183413764461875,"encoder_excitation":0.00030183413764461875,"transmission":0.973576009273529},{"task_loss":0.4666334092617035,"demand_regularizer_loss":0.21051400899887085,"supply_penalty":54.46238327026367,"total_loss":0.4666334092617035,"demand":0.33620306849479675,"supply":0.00020868578576482832,"encoder_excitation":0.00020868578576482832,"transmission":0.978014349937439},{"task_loss":0.4512530565261841,"demand_regularizer_loss":0.18122130632400513,"supply_penalty":51.822940826416016,"total_loss":0.4512530565261841,"demand":0.45515185594558716,"supply":0.0003392135549802333,"encoder_excitation":0.0003392135549802333,"transmission":0.9553384184837341},{"task_loss":0.6512118577957153,"demand_regularizer_loss":0.24152477085590363,"supply_penalty":39.26675796508789,"total_loss":0.6512118577957153,"demand":0.1534038782119751,"supply":0.0002903472923208028,"encoder_excitation":0.0002903472923208028,"transmission":0.9761864542961121},{"task_loss":0.3224483132362366,"demand_regularizer_loss":0.247221902012825,"supply_penalty":31.21402359008789,"total_loss":0.3224483132362366,"demand":0.08942797780036926,"supply":0.0003340394760016352,"encoder_excitation":0.0003340394760016352,"transmission":0.9903128743171692},{"task_loss":0.5178821682929993,"demand_regularizer_loss":0.1860412210226059,"supply_penalty":54.873619079589844,"total_loss":0.5178821682929993,"demand":0.4388341009616852,"supply":0.00026518903905525804,"encoder_excitation":0.00026518903905525804,"transmission":0.9861023426055908},{"task_loss":0.5085662603378296,"demand_regularizer_loss":0.32073575258255005,"supply_penalty":0.0,"total_loss":0.5085662603378296,"demand":0.0,"supply":0.00043139394256286323,"encoder_excitation":0.00043139394256286323,"transmission":0.9783605933189392},{"task_loss":0.7843752503395081,"demand_regularizer_loss":0.2822987139225006,"supply_penalty":0.0,"total_loss":0.7843752503395081,"demand":0.0,"supply":0.0005574568640440702,"encoder_excitation":0.0005574568640440702,"transmission":0.9532416462898254},{"task_loss":0.20911666750907898,"demand_regularizer_loss":0.4255279302597046,"supply_penalty":0.0,"total_loss":0.20911666750907898,"demand":0.0,"supply":0.0006585420342162251,"encoder_excitation":0.0006585420342162251,"transmission":0.9837709665298462},{"task_loss":0.09502542018890381,"demand_regularizer_loss":0.26883187890052795,"supply_penalty":0.0,"total_loss":0.09502542018890381,"demand":0.0,"supply":0.0003599706687964499,"encoder_excitation":0.0003599706687964499,"transmission":0.9817734956741333},{"task_loss":0.18172180652618408,"demand_regularizer_loss":0.4848448634147644,"supply_penalty":0.0,"total_loss":0.18172180652618408,"demand":0.0,"supply":0.0007399620371870697,"encoder_excitation":0.0007399620371870697,"transmission":0.9805911183357239},{"task_loss":1.1115422248840332,"demand_regularizer_loss":0.4814087748527527,"supply_penalty":0.0,"total_loss":1.1115422248840332,"demand":0.0,"supply":0.001364111085422337,"encoder_excitation":0.001364111085422337,"transmission":0.9622219204902649},{"task_loss":0.17242690920829773,"demand_regularizer_loss":0.22645430266857147,"supply_penalty":35.604576110839844,"total_loss":0.17242690920829773,"demand":0.2664254307746887,"supply":0.0006815914530307055,"encoder_excitation":0.0006815914530307055,"transmission":0.9931037425994873},{"task_loss":0.1515190750360489,"demand_regularizer_loss":0.4543759226799011,"supply_penalty":0.0,"total_loss":0.1515190750360489,"demand":0.0,"supply":0.00076935940887779,"encoder_excitation":0.00076935940887779,"transmission":0.9806026220321655},{"task_loss":0.2826552093029022,"demand_regularizer_loss":0.5358511805534363,"supply_penalty":0.0,"total_loss":0.2826552093029022,"demand":0.0,"supply":0.0007597081130370498,"encoder_excitation":0.0007597081130370498,"transmission":0.9871079325675964},{"task_loss":1.2475225925445557,"demand_regularizer_loss":0.5254033207893372,"supply_penalty":0.0,"total_loss":1.2475225925445557,"demand":0.0,"supply":0.0010413270210847259,"encoder_excitation":0.0010413270210847259,"transmission":0.9843586683273315},{"task_loss":0.190181165933609,"demand_regularizer_loss":0.4469291567802429,"supply_penalty":0.0,"total_loss":0.190181165933609,"demand":0.0,"supply":0.0007343747420236468,"encoder_excitation":0.0007343747420236468,"transmission":0.9914061427116394},{"task_loss":0.6950546503067017,"demand_regularizer_loss":0.4943579435348511,"supply_penalty":0.0,"total_loss":0.6950546503067017,"demand":0.0,"supply":0.001086079515516758,"encoder_excitation":0.001086079515516758,"transmission":0.9831411838531494},{"task_loss":0.02095615491271019,"demand_regularizer_loss":0.4630196690559387,"supply_penalty":0.0,"total_loss":0.02095615491271019,"demand":0.0,"supply":0.0006359247490763664,"encoder_excitation":0.0006359247490763664,"transmission":0.9940835237503052},{"task_loss":0.07620500773191452,"demand_regularizer_loss":0.5139889121055603,"supply_penalty":0.0,"total_loss":0.07620500773191452,"demand":0.0,"supply":0.0009646929684095085,"encoder_excitation":0.0009646929684095085,"transmission":0.9828906059265137},{"task_loss":0.23586490750312805,"demand_regularizer_loss":0.49352970719337463,"supply_penalty":0.0,"total_loss":0.23586490750312805,"demand":0.0,"supply":0.0006842142320238054,"encoder_excitation":0.0006842142320238054,"transmission":0.9877411127090454},{"task_loss":0.11495347321033478,"demand_regularizer_loss":0.5806909203529358,"supply_penalty":0.0,"total_loss":0.11495347321033478,"demand":0.0,"supply":0.0011037043295800686,"encoder_excitation":0.0011037043295800686,"transmission":0.9731703400611877},{"task_loss":0.16753540933132172,"demand_regularizer_loss":0.5219256281852722,"supply_penalty":0.0,"total_loss":0.16753540933132172,"demand":0.0,"supply":0.0011188836069777608,"encoder_excitation":0.0011188836069777608,"transmission":0.9779670834541321},{"task_loss":0.14436301589012146,"demand_regularizer_loss":0.6138924360275269,"supply_penalty":0.0,"total_loss":0.14436301589012146,"demand":0.0,"supply":0.0010851529659703374,"encoder_excitation":0.0010851529659703374,"transmission":0.9717791080474854},{"task_loss":0.16222794353961945,"demand_regularizer_loss":0.5158644318580627,"supply_penalty":0.0,"total_loss":0.16222794353961945,"demand":0.0,"supply":0.0008134593372233212,"encoder_excitation":0.0008134593372233212,"transmission":0.962623119354248},{"task_loss":0.7122042775154114,"demand_regularizer_loss":0.551417887210846,"supply_penalty":0.0,"total_loss":0.7122042775154114,"demand":0.0,"supply":0.0013689718907698989,"encoder_excitation":0.0013689718907698989,"transmission":0.9592428803443909},{"task_loss":0.1008577048778534,"demand_regularizer_loss":0.5883113145828247,"supply_penalty":0.0,"total_loss":0.1008577048778534,"demand":0.0,"supply":0.001065489137545228,"encoder_excitation":0.001065489137545228,"transmission":0.977412223815918},{"task_loss":0.021747732535004616,"demand_regularizer_loss":0.5435700416564941,"supply_penalty":0.0,"total_loss":0.021747732535004616,"demand":0.0,"supply":0.0010094832396134734,"encoder_excitation":0.0010094832396134734,"transmission":0.976642370223999},{"task_loss":0.1740833818912506,"demand_regularizer_loss":0.5644235610961914,"supply_penalty":0.0,"total_loss":0.1740833818912506,"demand":0.0,"supply":0.0009691539453342557,"encoder_excitation":0.0009691539453342557,"transmission":0.9530344605445862},{"task_loss":0.2827652394771576,"demand_regularizer_loss":0.6412559747695923,"supply_penalty":0.0,"total_loss":0.2827652394771576,"demand":0.0,"supply":0.0013256059028208256,"encoder_excitation":0.0013256059028208256,"transmission":0.9570174813270569},{"task_loss":0.028597477823495865,"demand_regularizer_loss":0.4668542742729187,"supply_penalty":0.0,"total_loss":0.028597477823495865,"demand":0.0,"supply":0.0009558254387229681,"encoder_excitation":0.0009558254387229681,"transmission":0.9772598147392273},{"task_loss":0.2797883152961731,"demand_regularizer_loss":0.5820589661598206,"supply_penalty":0.0,"total_loss":0.2797883152961731,"demand":0.0,"supply":0.0011914718197658658,"encoder_excitation":0.0011914718197658658,"transmission":0.9171109795570374},{"task_loss":0.1605200320482254,"demand_regularizer_loss":0.5176259875297546,"supply_penalty":0.0,"total_loss":0.1605200320482254,"demand":0.0,"supply":0.0012105662608519197,"encoder_excitation":0.0012105662608519197,"transmission":0.9545947909355164},{"task_loss":0.17846465110778809,"demand_regularizer_loss":0.5538807511329651,"supply_penalty":0.0,"total_loss":0.17846465110778809,"demand":0.0,"supply":0.0009464636095799506,"encoder_excitation":0.0009464636095799506,"transmission":0.9639474749565125},{"task_loss":0.5388633012771606,"demand_regularizer_loss":0.6583027839660645,"supply_penalty":0.0,"total_loss":0.5388633012771606,"demand":0.0,"supply":0.0019630829337984324,"encoder_excitation":0.0019630829337984324,"transmission":0.9351784586906433},{"task_loss":0.018885884433984756,"demand_regularizer_loss":0.6022056937217712,"supply_penalty":0.0,"total_loss":0.018885884433984756,"demand":0.0,"supply":0.0010179225355386734,"encoder_excitation":0.0010179225355386734,"transmission":0.9614439606666565},{"task_loss":0.27992692589759827,"demand_regularizer_loss":0.5422012209892273,"supply_penalty":0.0,"total_loss":0.27992692589759827,"demand":0.0,"supply":0.0008534525986760855,"encoder_excitation":0.0008534525986760855,"transmission":0.9577805995941162}]}]}</script>
+<script>
+const results = JSON.parse(document.getElementById("comparison-results").textContent);
+const sadl = results.runs.find(run => run.name === "sadl");
+const count = sadl.steps.length;
+const colors = ["#bca5ff", "#77baff", "#f7ba76", "#9da9bf"];
+const patterns = [[], [7, 3], [2, 3], [10, 3, 2, 3]];
+const left = 58;
+const right = 16;
+const activeSteps = sadl.steps.map(step => sadl.supply_weight > 0 && step.supply_penalty > 0);
+const methods = results.runs.map((run, index) => ({
+  ...run, color: colors[index % colors.length], pattern: patterns[index % patterns.length],
+  visible: true,
+}));
+const slider = document.getElementById("step");
+const stepValue = document.getElementById("step-value");
+const stepValues = document.getElementById("step-values");
+const gateValues = document.getElementById("gate-values");
+slider.max = count;
+let selected = count - 1;
+
+document.getElementById("run-context").textContent =
+  `Seed ${results.seed} · ${results.samples} samples · ${results.epochs} epochs · ${count} steps · matched CPU runs`;
+
+const panels = [
+  {canvas: document.getElementById("task-loss"), methods, metric: "task_loss"},
+  {canvas: document.getElementById("excitation"), methods, metric: "encoder_excitation"},
+  {
+    canvas: document.getElementById("gate"),
+    methods: [
+      {steps: sadl.steps, color: colors[0], pattern: [], metric: "demand", visible: true},
+      {steps: sadl.steps, color: "#55d4ae", pattern: [5, 3], metric: "supply", visible: true},
+    ],
+    markActive: true,
+  },
+];
+
+function format(value) {
+  return value !== 0 && Math.abs(value) < 0.0001
+    ? value.toExponential(2)
+    : Number(value.toPrecision(4)).toString();
+}
+
+function drawChart(panel) {
+  const canvas = panel.canvas;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const pixelRatio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * pixelRatio);
+  canvas.height = Math.round(height * pixelRatio);
+  const context = canvas.getContext("2d");
+  context.scale(pixelRatio, pixelRatio);
+  context.font = "11px system-ui, sans-serif";
+
+  const top = 10;
+  const bottom = height - 24;
+  const plotWidth = width - left - right;
+  const x = step => count === 1 ? left + plotWidth / 2 : left + step * plotWidth / (count - 1);
+  let maximum = 0;
+  for (const method of panel.methods) {
+    for (const step of method.steps) maximum = Math.max(maximum, step[method.metric || panel.metric]);
+  }
+  const limit = panel.markActive ? 1 : (maximum * 1.05 || 1);
+  const y = value => bottom - (bottom - top) * value / limit;
+
+  if (panel.markActive) {
+    const halfStep = count === 1 ? plotWidth / 2 : plotWidth / (2 * (count - 1));
+    context.fillStyle = "#bca5ff18";
+    for (let index = 0; index < count; index++) {
+      if (!activeSteps[index]) continue;
+      const start = Math.max(left, x(index) - halfStep);
+      const end = Math.min(width - right, x(index) + halfStep);
+      context.fillRect(start, top, end - start, bottom - top);
+    }
+  }
+
+  context.textAlign = "right";
+  context.textBaseline = "middle";
+  context.fillStyle = "#a4aec2";
+  context.strokeStyle = "#2b3040";
+  for (let tick = 0; tick <= 4; tick++) {
+    const value = limit * tick / 4;
+    context.fillText(format(value), left - 8, y(value));
+    context.beginPath();
+    context.moveTo(left, y(value));
+    context.lineTo(width - right, y(value));
+    context.stroke();
+  }
+  context.textAlign = "center";
+  const ticks = new Set([0, Math.round((count - 1) / 3), Math.round(2 * (count - 1) / 3), count - 1]);
+  for (const tick of ticks) context.fillText(tick + 1, x(tick), bottom + 15);
+
+  context.strokeStyle = "#e0e5f180";
+  context.beginPath();
+  context.moveTo(x(selected), top);
+  context.lineTo(x(selected), bottom);
+  context.stroke();
+
+  for (const method of panel.methods) {
+    if (!method.visible) continue;
+    const metric = method.metric || panel.metric;
+    context.strokeStyle = method.color;
+    context.fillStyle = method.color;
+    context.lineWidth = 1.7;
+    context.setLineDash(method.pattern);
+    context.beginPath();
+    context.moveTo(x(0), y(method.steps[0][metric]));
+    for (let index = 1; index < count; index++) {
+      context.lineTo(x(index), y(method.steps[index][metric]));
+    }
+    context.stroke();
+    context.setLineDash([]);
+    context.beginPath();
+    context.arc(x(selected), y(method.steps[selected][metric]), 3.2, 0, 2 * Math.PI);
+    context.fill();
+  }
+}
+
+function selectStep(index) {
+  selected = index;
+  slider.value = index + 1;
+  stepValue.value = `${index + 1} / ${count}`;
+  const gate = sadl.steps[index];
+  gateValues.textContent =
+    `Demand ${format(gate.demand)} · Supply ${format(gate.supply)} · Penalty ${activeSteps[index] ? "active" : "off"}`;
+  stepValues.replaceChildren();
+  for (const method of methods) {
+    if (!method.visible) continue;
+    const row = stepValues.insertRow();
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.style.color = method.color;
+    name.textContent = method.label;
+    row.append(name);
+    row.insertCell().textContent = format(method.steps[index].task_loss);
+    row.insertCell().textContent = format(method.steps[index].encoder_excitation);
+  }
+  for (const panel of panels) drawChart(panel);
+}
+
+for (const method of methods) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-pressed", "true");
+  const swatch = document.createElement("span");
+  swatch.className = "swatch";
+  swatch.style.setProperty("--series", method.color);
+  if (method.pattern.length) swatch.style.borderTopStyle = "dashed";
+  swatch.setAttribute("aria-hidden", "true");
+  button.append(swatch, method.label);
+  button.addEventListener("click", () => {
+    method.visible = !method.visible;
+    button.setAttribute("aria-pressed", method.visible);
+    selectStep(selected);
+  });
+  document.getElementById("methods").append(button);
+}
+
+slider.addEventListener("input", () => selectStep(Number(slider.value) - 1));
+for (const panel of panels) {
+  function moveCursor(event) {
+    const plotWidth = panel.canvas.clientWidth - left - right;
+    const fraction = (event.offsetX - left) / plotWidth;
+    const index = Math.round(Math.max(0, Math.min(1, fraction)) * (count - 1));
+    if (index !== selected) selectStep(index);
+  }
+  panel.canvas.addEventListener("pointermove", event => {
+    if (event.pointerType === "mouse") moveCursor(event);
+  });
+  panel.canvas.addEventListener("pointerdown", moveCursor);
+  new ResizeObserver(() => drawChart(panel)).observe(panel.canvas);
+}
+selectStep(selected);
+</script>
+</body>
+</html>
